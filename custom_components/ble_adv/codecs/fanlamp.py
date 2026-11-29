@@ -444,6 +444,12 @@ TRANS_FANLAMP_V2_COMMON = [
 
 TRANS_FANLAMP_V2 = [*_get_base_light_translators(), *TRANS_FANLAMP_V2_COMMON]
 TRANS_FANLAMP_VR2 = [*_get_remote_base_light_translators(), *TRANS_FANLAMP_V2_COMMON]
+# Remotes emitting distinct ON (0x10) / OFF (0x11) commands: decode them as absolute states instead of toggles
+TRANS_LAMPSMART_VR2 = [
+    *_get_base_light_translators(),
+    Trans(LightCmd().act(ATTR_CMD, ATTR_CMD_TOGGLE), EncCmd(0x09)).no_direct(),
+    *TRANS_FANLAMP_V2_COMMON,
+]
 
 FLV1 = "fanlamp_pro_v1"
 LSV1 = "lampsmart_pro_v1"
@@ -471,5 +477,5 @@ LSCODECS = [
     FanLampEncoderV1(0x00, False, True).id(LSV1, "r1").forced_crc2(0x9372).header([0x62, 0x55, 0x18, 0x87, 0x52]).ble(0x00, 0xFF).add_translators(TRANS_FANLAMP_V1),
     FanLampEncoderV1aa(0x81, True, True).fid("other_v1b", LSV1).header([0xF9, 0x08]).ble(0x02, 0x16).add_translators(TRANS_FANLAMP_VR1),
     FanLampEncoderV1(0x81, True, True).fid("other_v1a", LSV1).header([0x77, 0xF8]).ble(0x02, 0x03).add_translators(TRANS_FANLAMP_VR1),
-    FanLampEncoderV2(0x0100).id(LSV2, "r", [True, [0x30, 0x80, 0x00]]).ble(0x02, 0x16).add_translators(TRANS_FANLAMP_VR2),
+    FanLampEncoderV2(0x0100).id(LSV2, "r", [True, [0x30, 0x80, 0x00]]).ble(0x02, 0x16).add_translators(TRANS_LAMPSMART_VR2),
 ]  # fmt: skip
