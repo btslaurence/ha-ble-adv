@@ -77,9 +77,9 @@ class BleAdvQueueItem:
         return (self.key == comp.key) and (self.data == comp.data)
 
 
-type AdvRecvCallback = Callable[[str, str, bytes], Coroutine[Any, Any, None]]
+type AdvRecvCallback = Callable[[str, str, bytes], Awaitable[None]]
 type AdapterErrorCallback = SocketErrorCallback
-type MgmtSendCallback = Callable[[int, int, bytes], Coroutine[Any, Any, Any]]
+type MgmtSendCallback = Callable[[int, int, bytes], Coroutine]
 
 
 class _AdapterLoggingAdapter(logging.LoggerAdapter):
@@ -109,7 +109,7 @@ class BleAdvAdapter(ABC):
         self._queues: list[list[BleAdvQueueItem]] = []
         self._locked_tasks: list[asyncio.Task | None] = []
         self._add_event: asyncio.Event = asyncio.Event()
-        self._cur_ind: int | None = None
+        self._cur_ind: int = -1
         self._lock: asyncio.Lock = asyncio.Lock()
         self._processing: bool = False
         self._dequeue_task: asyncio.Task | None = None
@@ -155,10 +155,8 @@ class BleAdvAdapter(ABC):
         """Async Final: clean-up to be ready for another init."""
         async with self._lock:
             self._processing = False
-            for task in [ts for ts in self._locked_tasks if ts is not None]:
-                task.cancel()
             self._qlen = 0
-            self._cur_ind = None
+            self._cur_ind = -1
             self._queues.clear()
             self._queues_index.clear()
             self._locked_tasks.clear()
@@ -194,16 +192,12 @@ class BleAdvAdapter(ABC):
             self._add_event.set()
 
     async def _unlock_queue(self, qind: int, delay: int) -> None:
-        try:
-            await asyncio.sleep(delay / 1000.0)
-            if self._qlen > 0:
-                self._locked_tasks[qind] = None
-            self._add_event.set()
-        except asyncio.CancelledError:
-            self.logger.debug(f"Unlock queue {qind} task cancelled.")
+        await asyncio.sleep(delay / 1000.0)
+        self._locked_tasks[qind] = None
+        self._add_event.set()
 
-    async def _lock_queue_for(self, qind: int | None, delay: int) -> None:
-        if not delay or qind is None:
+    async def _lock_queue_for(self, qind: int, delay: int) -> None:
+        if not delay:
             return
         self._locked_tasks[qind] = asyncio.create_task(self._unlock_queue(qind, delay))
 
@@ -216,7 +210,7 @@ class BleAdvAdapter(ABC):
                 await self._add_event.wait()
                 async with self._lock:
                     for _ in range(self._qlen):
-                        self._cur_ind = (self._cur_ind + 1) % self._qlen if self._cur_ind is not None else 0
+                        self._cur_ind = (self._cur_ind + 1) % self._qlen
                         if self._locked_tasks[self._cur_ind] is not None:
                             continue
                         tq = self._queues[self._cur_ind]
@@ -398,15 +392,17 @@ class BluetoothHCIAdapter(BleAdvAdapter):
 
     async def _advertise(self, item: BleAdvAdapterAdvItem) -> None:
         """Advertise the 'data' for the given interval."""
+        # Patch the adv data to have full len 31
+        patched_data = bytes([*item.data] + [0x00] * (31 - len(item.data)))
         async with self._adv_lock:
             min_adv = max(0x20, int(item.interval * 1.6))
             duration = float(0.0009 * item.repeat * item.interval)
             if self._use_ext_adv:
-                await self._hci_ext_advertise(min_adv, duration, item.data)
+                await self._hci_ext_advertise(min_adv, duration, patched_data)
             elif self._use_mgmt_adv:
-                await self._mgmt_advertise(duration, item.data)
+                await self._mgmt_advertise(duration, patched_data)
             else:
-                await self._hci_advertise(min_adv, duration, item.data)
+                await self._hci_advertise(min_adv, duration, patched_data)
 
     async def _set_advertise_enable(self, *, enabled: bool = True) -> int:
         ret, _ = await self._send_hci_cmd(self.OCF_LE_SET_ADVERTISE_ENABLE, bytearray([0x01 if enabled else 0x00]), log_on_error=enabled)
@@ -420,8 +416,8 @@ class BluetoothHCIAdapter(BleAdvAdapter):
         await self._send_hci_cmd(self.OCF_LE_SET_ADVERTISING_PARAMETERS, params)
 
     async def _set_advertising_data(self, data: bytes) -> None:
-        # The full packet size must be 32 bytes (len on one byte, data on 31 bytes even if shorter), so if needed we pad with 0x00
-        await self._send_hci_cmd(self.OCF_LE_SET_ADVERTISING_DATA, bytearray([len(data), *data.ljust(31, b"\x00")]))
+        # btmon will give error 'invalid packet size' if data not of len 31, but the command is successful.
+        await self._send_hci_cmd(self.OCF_LE_SET_ADVERTISING_DATA, bytearray([len(data), *data]))
 
     async def _hci_advertise(self, min_adv: int, duration: float, data: bytes) -> None:
         await self._set_advertise_enable(enabled=False)
@@ -500,20 +496,11 @@ type AdapterEventCallback = Callable[[str, bool], Awaitable[None]]
 class BleAdvBtManager:
     """Base Bluetooth Manager."""
 
-    def __init__(self, name: str, adv_recv_callback: AdvRecvCallback, adapter_event_callback: AdapterEventCallback, ign_adapters: list[str]) -> None:
-        self.name = name
+    def __init__(self, adapter_event_callback: AdapterEventCallback) -> None:
         self._adapters: dict[str, BleAdvAdapter] = {}
         self._id_to_name: dict[str, str] = {}
         self._diags: deque[str] = deque(maxlen=30)
-        self._adv_recv: AdvRecvCallback = adv_recv_callback
         self._adapter_event_callback: AdapterEventCallback = adapter_event_callback
-        self._ign_adapters = ign_adapters
-        self.logger = _AdapterLoggingAdapter(_LOGGER, {"name": self.name})
-
-    @property
-    def disabled(self) -> bool:
-        """Is BT manager disabled."""
-        return any(nm in self._ign_adapters for nm in (self.name, f"{self.name}/"))
 
     @property
     def adapters(self) -> dict[str, BleAdvAdapter]:
@@ -526,14 +513,8 @@ class BleAdvBtManager:
 
     def _add_diag(self, msg: str, log_level: int = logging.DEBUG) -> None:
         """Add a diagnostic log."""
-        self.logger.log(log_level, msg)
+        _LOGGER.log(log_level, msg)
         self._diags.append(f"{datetime.now()} - {msg}")
-
-    def _full_adapter_name(self, min_adapter_name: str) -> str:
-        return f"{self.name}/{min_adapter_name}"
-
-    def _ignored_adapter(self, adapter_name: str) -> bool:
-        return any(adapter_name.startswith(ign_adp) for ign_adp in self._ign_adapters)
 
     def diagnostic_dump(self) -> dict[str, Any]:
         """Diagnostic dump."""
@@ -550,16 +531,12 @@ class BleAdvBtManager:
         self._adapters.clear()
         self._id_to_name.clear()
 
-    async def _add_adapter(self, adapter_name: str, adapter_id: str, adapter: BleAdvAdapter) -> bool:
-        if self._ignored_adapter(adapter_name):
-            self._add_diag(f"Ignored adapter '{adapter_name}' per configuration")
-            return False
+    async def _add_adapter(self, adapter_name: str, adapter_id: str, adapter: BleAdvAdapter) -> None:
         self._add_diag(f"Adding adapter '{adapter_name}'/'{adapter_id}' of type {type(adapter).__name__}")
         await adapter.async_init()
         self._id_to_name[adapter_id] = adapter_name
         self._adapters[adapter_name] = adapter
         await self._adapter_event_callback(adapter_name, True)
-        return True
 
     async def _remove_adapter(self, adapter_name: str) -> None:
         self._add_diag(f"Removing adapter '{adapter_name}'")
@@ -572,16 +549,16 @@ class BleAdvBtManager:
 class BleAdvBtHciManager(BleAdvBtManager):
     """Manage the bluetooth Adapters using MGMT api.
 
-    Bluez mgmt-api: https://web.git.kernel.org/pub/scm/bluetooth/bluez.git/tree/doc/mgmt-protocol.rst
+    Bluez mgmt-api: https://web.git.kernel.org/pub/scm/bluetooth/bluez.git/tree/doc/mgmt.rst
     """
 
     MGMT_CMD_RTO: float = 3.0
     RECONNECT_RTO: float = 1.0
     NB_INIT_RETRY: int = 8
-    NAME: str = "hci"
+    CONF_HCI: str = "hci"
 
     def __init__(self, adv_recv_callback: AdvRecvCallback, adapter_event_callback: AdapterEventCallback, ign_adapters: list[str]) -> None:
-        super().__init__(BleAdvBtHciManager.NAME, adv_recv_callback, adapter_event_callback, ign_adapters)
+        super().__init__(adapter_event_callback)
         self._mgmt_sock: AsyncSocketBase | None = None
         self._mgmt_cmd_event = asyncio.Event()
         self._og_mgmt_cmd = None
@@ -589,7 +566,10 @@ class BleAdvBtHciManager(BleAdvBtManager):
         self._mgmt_cmd_lock = asyncio.Lock()
         self._adv_lock = asyncio.Lock()
         self._mgmt_opened = False
+        self._adv_recv: AdvRecvCallback = adv_recv_callback
         self._reconnecting: bool = False
+        self._ign_adapters = [ign_adapt for ign_adapt in ign_adapters if ign_adapt.startswith(self.CONF_HCI)]
+        self._disabled = self.CONF_HCI in ign_adapters
 
     @property
     def supported_by_host(self) -> bool:
@@ -625,6 +605,10 @@ class BleAdvBtHciManager(BleAdvBtManager):
 
     async def _async_init_retry(self, nb_retry: int = 1, wait_retry: float = 1.0) -> None:
         """Init the handler: init the MGMT Socket and the discovered adapters, with retry."""
+        if self._disabled:
+            self._add_diag("HCI Adapters disabled.", logging.INFO)
+            return
+
         # Acquire MGMT connection and get adapter infos, with retry
         nb_retry_mgmt = nb_retry
         adapt_info: list[tuple[int, str]] | None = None
@@ -650,10 +634,10 @@ class BleAdvBtHciManager(BleAdvBtManager):
             nb_retry_adapt -= 1
             rem_failed_adapt: list[tuple[int, str]] = []
             for dev_id, btaddr in failed_adapt:
-                adapter_name = self._full_adapter_name(btaddr)
-                adapter = BluetoothHCIAdapter(adapter_name, dev_id, btaddr, self.send_mgmt_cmd, self._adv_recv, self._hci_adapter_error)
+                name = f"{self.CONF_HCI}/{btaddr}"
+                adapter = BluetoothHCIAdapter(name, dev_id, btaddr, self.send_mgmt_cmd, self._adv_recv, self._hci_adapter_error)
                 try:
-                    await self._add_adapter(adapter_name, str(dev_id), adapter)
+                    await self._add_adapter(name, str(dev_id), adapter)
                 except BaseException as exc:
                     self._add_diag(f"Failed HCI Adapter init - {exc}. {nb_retry_adapt} remaining retries, waiting {wait_retry}s before next try.")
                     await adapter.async_final()

@@ -34,7 +34,6 @@ from .const import (
     CONF_KEEP_RECV,
     CONF_LAST_VERSION,
     CONF_LIGHTS,
-    CONF_MAINTAINER_MENUS,
     CONF_MAX_ENTITY_NB,
     CONF_PAIRED,
     CONF_PARAMS,
@@ -79,14 +78,11 @@ CONFIG_SCHEMA = vol.Schema(
                 vol.Optional(CONF_IGN_CIDS): vol.All(cv.ensure_list, [vol.All(vol.Coerce(int), vol.Range(min=0, max=0xFFFF))]),
                 vol.Optional(CONF_IGN_MACS): vol.All(cv.ensure_list, [cv.string]),
                 vol.Optional(CONF_KEEP_RECV): vol.All(vol.Coerce(int), vol.Range(min=0, max=10000)),
-                vol.Optional(CONF_MAINTAINER_MENUS): cv.boolean,
             }
         )
     },
     extra=vol.ALLOW_EXTRA,
 )
-
-type BleAdvConfigEntry = ConfigEntry[BleAdvDevice]
 
 
 @singleton(f"{DOMAIN}/{CONF_COORDINATOR_ID}")
@@ -101,7 +97,6 @@ async def get_coordinator(hass: HomeAssistant) -> BleAdvCoordinator:
         conf.get(CONF_IGN_CIDS, [*CONF_GOOGLE_LCC_UUIDS, *CONF_APPLE_INC_UUIDS]),
         conf.get(CONF_IGN_MACS, []),
         conf.get(CONF_KEEP_RECV, 100),
-        conf.get(CONF_MAINTAINER_MENUS, False),
     )
     await coordinator.async_init()
     return coordinator
@@ -124,7 +119,7 @@ async def async_setup(hass: HomeAssistant, conf: ConfigType) -> bool:
     return True
 
 
-async def async_migrate_entry(hass: HomeAssistant, config_entry: BleAdvConfigEntry) -> bool:
+async def async_migrate_entry(hass: HomeAssistant, config_entry: ConfigEntry) -> bool:
     """Migrate old entry."""
 
     new_data = {**config_entry.data}
@@ -202,7 +197,7 @@ async def async_migrate_entry(hass: HomeAssistant, config_entry: BleAdvConfigEnt
     return True
 
 
-async def async_setup_entry(hass: HomeAssistant, entry: BleAdvConfigEntry) -> bool:
+async def async_setup_entry(hass: HomeAssistant, entry: ConfigEntry) -> bool:
     """Set up BLE ADV from a config entry."""
     _LOGGER.debug(f"BLE ADV: Setting up entry {entry.unique_id} / {entry.data}")
 
@@ -210,20 +205,16 @@ async def async_setup_entry(hass: HomeAssistant, entry: BleAdvConfigEntry) -> bo
         _LOGGER.warning("entry ignored as unique_id is None.")
         return False
 
+    hass.data.setdefault(DOMAIN, {})
     device_conf = entry.data[CONF_DEVICE]
     tech_conf = entry.data[CONF_TECHNICAL]
     coordinator = await get_coordinator(hass)
-
-    # Lazy migration to prefixed adapter names for legacy "esp" adapters, allowing seemless fallback
-    prefixes = tuple(f"{bt_manager.name}/" for bt_manager in coordinator.bt_managers)
-    adapter_ids = [a if a.startswith(prefixes) else f"esp/{a}" for a in tech_conf[CONF_ADAPTER_IDS]]
-
-    entry.runtime_data = BleAdvDevice(
+    device = BleAdvDevice(
         hass,
         entry.unique_id,
         entry.title,
         device_conf[CONF_CODEC_ID],
-        adapter_ids,
+        tech_conf[CONF_ADAPTER_IDS],
         tech_conf[CONF_REPEATS],
         tech_conf[CONF_INTERVAL],
         tech_conf[CONF_DURATION],
@@ -231,13 +222,14 @@ async def async_setup_entry(hass: HomeAssistant, entry: BleAdvConfigEntry) -> bo
         coordinator,
     )
     for rconf in entry.data[CONF_REMOTES]:
-        entry.runtime_data.add_listener(
+        device.add_listener(
             rconf[CONF_CODEC_ID],
             BleAdvConfig(rconf[CONF_FORCED_ID], rconf[CONF_INDEX], rconf.get(CONF_PARAMS), rconf.get(CONF_TRANS_SET)),
             rconf.get(CONF_PAIRED, True),
         )
 
-    coordinator.add_device(entry.runtime_data)
+    hass.data[DOMAIN][entry.entry_id] = device
+    coordinator.add_device(device)
     await hass.config_entries.async_forward_entry_setups(entry, PLATFORMS)
 
     return True
@@ -249,5 +241,5 @@ async def async_unload_entry(hass: HomeAssistant, entry: ConfigEntry) -> bool:
     unload_ok = await hass.config_entries.async_unload_platforms(entry, PLATFORMS)
     if unload_ok:
         coordinator = await get_coordinator(hass)
-        coordinator.remove_device(entry.runtime_data)
+        coordinator.remove_device(hass.data[DOMAIN].pop(entry.entry_id))
     return unload_ok

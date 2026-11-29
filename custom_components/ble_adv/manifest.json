@@ -2,8 +2,7 @@
   "domain": "ble_adv",
   "name": "BLE ADV Ceiling Fan / Lamps",
   "after_dependencies": [
-    "esphome",
-    "shelly"
+    "esphome"
   ],
   "codeowners": [
     "@NicoIIT"
@@ -15,8 +14,7 @@
   "issue_tracker": "https://github.com/NicoIIT/ha-ble-adv/issues",
   "requirements": [
     "pycryptodome",
-    "btsocket",
-    "aioshelly"
+    "btsocket"
   ],
-  "version": "0.0.0"
+  "version": "v2.2.0.1"
 }

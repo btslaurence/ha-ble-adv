@@ -928,6 +928,56 @@ class TestEncoderFanlampRemoteV0(_TestEncoderFull):
 @pytest.mark.parametrize(
     _TestEncoderFullAll.PARAM_NAMES,
     [
+        # Main Light ON: absolute, not toggle
+        (
+            "lampsmart_pro_v2/r",
+            [True, [0x30, 0x80, 0x00]],
+            BleAdvCodec.DEF_TRANS_NAME,
+            "0201021B16F0083080E080C470ACC3948962E2B2A6268F66298990571317F5",
+            "cmd: 0x10, param: 0x00, args: [0,0,0]",
+            "id: 0x1234ABCD, index: 1, tx: 42, seed: 0x1357",
+            "light_0: ['on'] / {'on': True}",
+        ),
+        # Main Light OFF: absolute, not toggle
+        (
+            "lampsmart_pro_v2/r",
+            [True, [0x30, 0x80, 0x00]],
+            BleAdvCodec.DEF_TRANS_NAME,
+            "0201021B16F0083080E080C470ACC3948962E3B2A6268F66AF27905713278A",
+            "cmd: 0x11, param: 0x00, args: [0,0,0]",
+            "id: 0x1234ABCD, index: 1, tx: 42, seed: 0x1357",
+            "light_0: ['on'] / {'on': False}",
+        ),
+    ],
+)
+class TestEncoderLampSmartRemoteV2(_TestEncoderFullAll):
+    """LampSmart V2 remote: distinct ON / OFF commands are decoded as absolute states."""
+
+
+@pytest.mark.parametrize(
+    _TestEncoderFullAll.PARAM_NAMES,
+    [
+        # Main Light TOGGLE
+        (
+            "lampsmart_pro_v2/r",
+            [True, [0x30, 0x80, 0x00]],
+            BleAdvCodec.DEF_TRANS_NAME,
+            "0201021B16F0083080E080C470ACC3948962FBB2A6268F6683049057139952",
+            "cmd: 0x09, param: 0x00, args: [0,0,0]",
+            "id: 0x1234ABCD, index: 1, tx: 42, seed: 0x1357",
+            "light_0: ['cmd'] / {'cmd': 'toggle'}",
+        ),
+    ],
+)
+class TestEncoderLampSmartRemoteV2NoReverse(_TestEncoderFullAll):
+    """LampSmart V2 remote: toggle command is still decoded as toggle."""
+
+    _with_reverse = False
+
+
+@pytest.mark.parametrize(
+    _TestEncoderFullAll.PARAM_NAMES,
+    [
         # Night Mode as effect
         (
             "lampsmart_pro_v2",

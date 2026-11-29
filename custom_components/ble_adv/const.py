@@ -17,7 +17,6 @@ CONF_IGN_DURATION = "ignored_duration"
 CONF_IGN_CIDS = "ignored_cids"
 CONF_IGN_MACS = "ignored_macs"
 CONF_KEEP_RECV = "keep_recv"
-CONF_MAINTAINER_MENUS = "maintainer_menus"
 
 CONF_INDEX = "index"
 CONF_CODEC_ID = "codec_id_dyn"
@@ -105,6 +104,3 @@ CONF_APPLE_INC_UUIDS = [
     0xFE25,
     0xFD6F,
 ]
-
-TRIGGER_TYPE_EVENT_ENC_CMD = "enc_cmd"
-TRIGGER_TYPE_ANY_STATE = "any_entity_state"

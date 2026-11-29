@@ -30,7 +30,7 @@ from .codecs.const import (
     DEVICE_TYPE,
 )
 from .codecs.models import BleAdvConfig, BleAdvEncCmd, BleAdvEntAttr
-from .const import CONF_FORCED_OFF, CONF_FORCED_ON, DOMAIN, EVENT_TYPE, TRIGGER_TYPE_EVENT_ENC_CMD
+from .const import CONF_FORCED_OFF, CONF_FORCED_ON, DOMAIN, EVENT_TYPE
 from .coordinator import BleAdvBaseDevice, BleAdvCoordinator
 
 _LOGGER = logging.getLogger(__name__)
@@ -71,7 +71,7 @@ class BleAdvEvent(BleAdvDeviceEntity, EventEntity):
     """Base Event Entity."""
 
     _attr_device_class = EventDeviceClass.BUTTON
-    _attr_event_types = [TRIGGER_TYPE_EVENT_ENC_CMD]
+    _attr_event_types = ["enc_cmd"]
 
     def __init__(self, device: BleAdvDevice) -> None:
         super().__init__(EVENT_TYPE, device)
@@ -79,7 +79,7 @@ class BleAdvEvent(BleAdvDeviceEntity, EventEntity):
 
     async def trigger_enc_cmd(self, enc_cmd: BleAdvEncCmd) -> None:
         """Trigger Event when a BleAdvEncCmd is listened."""
-        self._trigger_event(TRIGGER_TYPE_EVENT_ENC_CMD, asdict(enc_cmd))
+        self._trigger_event("enc_cmd", asdict(enc_cmd))
         self.async_write_ha_state()
 
 
@@ -215,12 +215,6 @@ class BleAdvEntity(BleAdvDeviceEntity):
         """List Forced changed attributes on start."""
         return []
 
-    def init_with_default(self) -> None:
-        """Initialize the entity with default values."""
-        self.logger.debug(f"Initialize state from default: { {x.name: x.default for x in self._state_attributes} }")
-        for state_attr in self._state_attributes:
-            self.set_state_attribute(state_attr.name, state_attr.default)
-
     async def async_added_to_hass(self) -> None:
         """Restore state and state attributes."""
         await super().async_added_to_hass()
@@ -231,7 +225,9 @@ class BleAdvEntity(BleAdvDeviceEntity):
                 val = last_state.attributes.get(f"last_{state_attr.name}", last_state.attributes.get(state_attr.name, state_attr.default))
                 self.set_state_attribute(state_attr.name, val)
         else:
-            self.init_with_default()
+            self.logger.debug(f"Initialize state from default: { {x.name: x.default for x in self._state_attributes} }")
+            for state_attr in self._state_attributes:
+                self.set_state_attribute(state_attr.name, state_attr.default)
 
 
 class BleAdvDevice(BleAdvBaseDevice):
@@ -270,16 +266,6 @@ class BleAdvDevice(BleAdvBaseDevice):
             model=self.codec_name,
             model_id=f"0x{self.config.id:X} / {self.config.index}",
         )
-
-    @property
-    def entity_ids(self) -> list[str]:
-        """Get the entity ids."""
-        return [x.entity_id for x in self._entities]
-
-    @property
-    def event_entity_id(self) -> str:
-        """Get the event entity id."""
-        return self._event_entity.entity_id if self._event_entity is not None else ""
 
     def update_availability(self) -> None:
         """Update availability."""
@@ -344,10 +330,9 @@ class BleAdvDevice(BleAdvBaseDevice):
         if ATTR_CMD in ent_attr.chg_attrs:
             cmd = ent_attr.attrs.get(ATTR_CMD)
             if cmd == ATTR_CMD_TIMER:
-                if ent_attr.attrs[ATTR_TIME] > 0:
-                    expire = dt_util.utcnow() + timedelta(seconds=ent_attr.attrs[ATTR_TIME])  # type: ignore[none]
-                    self.logger.info(f"Set Timer to expire at: {expire}")
-                    self._timer_cancel = async_track_point_in_utc_time(self.hass, self._async_timeout, expire)
+                expire = dt_util.utcnow() + timedelta(seconds=ent_attr.attrs[ATTR_TIME])  # type: ignore[none]
+                self.logger.info(f"Set Timer to expire at: {expire}")
+                self._timer_cancel = async_track_point_in_utc_time(self.hass, self._async_timeout, expire)
             elif cmd in (ATTR_CMD_PAIR, ATTR_CMD_UNPAIR):
                 pass
             else:

@@ -5,9 +5,8 @@ from __future__ import annotations
 import asyncio
 import json
 import logging
-import traceback
 from abc import abstractmethod
-from collections.abc import Awaitable, Callable, Coroutine
+from collections.abc import Awaitable, Callable
 from dataclasses import dataclass
 from datetime import datetime, timedelta
 from http import HTTPStatus
@@ -22,7 +21,6 @@ from homeassistant.data_entry_flow import section
 from homeassistant.helpers import selector
 from homeassistant.helpers.http import HomeAssistantView
 from homeassistant.helpers.json import ExtendedJSONEncoder
-from homeassistant.helpers.network import get_url
 
 from . import get_coordinator
 from .codecs import DYN_CODEC_PARAM_MAP, PHONE_APPS, codec_from_dyn
@@ -31,8 +29,10 @@ from .codecs.const import (
     ATTR_CMD_PAIR,
     ATTR_DIR,
     ATTR_EFFECT,
+    ATTR_ON,
     ATTR_OSC,
     ATTR_PRESET,
+    ATTR_SPEED,
     ATTR_SPEED_COUNT,
     ATTR_SUB_TYPE,
     DEVICE_TYPE,
@@ -81,10 +81,7 @@ from .const import (
     CONF_USE_OSC,
     DOMAIN,
 )
-from .coordinator import BleAdvCoordinator
-from .device import BleAdvDevice
-from .fan import FAN_BASE_FEATURES, BleAdvFan
-from .light import BleAdvLightCWW
+from .coordinator import BleAdvBaseDevice, BleAdvCoordinator
 
 _LOGGER = logging.getLogger(__name__)
 
@@ -150,7 +147,7 @@ class _ActionResult:
 class BleAdvProgressFlowBase:
     """Base Progress Flow."""
 
-    def __init__(self, flow: BleAdvConfigFlow, step_id: str, ph: dict[str, str] | None = None) -> None:
+    def __init__(self, flow: BleAdvConfigFlow, step_id: str, ph: dict[str, str]) -> None:
         self._flow: BleAdvConfigFlow = flow
         self._step_id: str = step_id
         self._task: asyncio.Task | None = None
@@ -158,44 +155,54 @@ class BleAdvProgressFlowBase:
         self._exit = False
 
     @abstractmethod
-    async def _process_action(self) -> None:
-        """Process Action."""
+    async def _action_task(self) -> None:
+        """Task to be implemented by child. Called in loop, updates _result until the _exit is setup."""
+
+    def _update_action_result(self, result: _ActionResult) -> bool:
+        if result.name is not None and self._result.name != result.name:
+            self._result.name = result.name
+            return True
+        if result.ph is not None and self._result.ph != result.ph:
+            self._result.ph = result.ph
+            return True
+        return False
 
     def next(self) -> ConfigFlowResult | None:
         """Execute next step of the Progress Flow."""
         if self._exit:
             return None
         if self._task is None or self._task.done():
-            self._task = self._flow.hass.async_create_task(self._process_action())
+            self._task = self._flow.hass.async_create_task(self._action_task())
         return self._flow.async_show_progress(
             step_id=self._step_id,
             progress_action=self._result.name if self._result.name is not None else self._step_id,
             progress_task=self._task,
-            description_placeholders=self._result.ph,
+            description_placeholders=self._result.ph if self._result.ph is not None else {},
         )
 
 
-type ProgressFlowAction = Callable[[], Coroutine[Any, Any, None]]
+class BleAdvTestLightProgressFlow(BleAdvProgressFlowBase):
+    """Progress flow for blink task."""
+
+    async def _action_task(self) -> None:
+        await self._flow.async_test_light()
+        self._exit = True
 
 
-class BleAdvProgressFlow(BleAdvProgressFlowBase):
-    """Progress Flow."""
+class BleAdvTestFanProgressFlow(BleAdvProgressFlowBase):
+    """Progress flow for Fan test task."""
 
-    def __init__(self, flow: BleAdvConfigFlow, step_id: str, action: ProgressFlowAction, ph: dict[str, str] | None = None) -> None:
-        super().__init__(flow, step_id, ph)
-        self._action: ProgressFlowAction | None = action
+    async def _action_task(self) -> None:
+        await self._flow.async_test_fan()
+        self._exit = True
 
-    async def _process_action(self) -> None:
-        """Call simple Action if not done already, else exits ater 0.1s ."""
-        if self._action is not None:
-            try:
-                await self._action()
-            except Exception:
-                self._flow.add_diag(f"Exception running Action: {traceback.format_exc()}")
-            self._action = None
-        else:
-            await asyncio.sleep(0.1)
-            self._exit = True
+
+class BleAdvPairProgressFlow(BleAdvProgressFlowBase):
+    """Progress flow for pair task."""
+
+    async def _action_task(self) -> None:
+        await self._flow.async_pair_all()
+        self._exit = True
 
 
 class BleAdvWaitProgress(BleAdvProgressFlowBase):
@@ -203,32 +210,24 @@ class BleAdvWaitProgress(BleAdvProgressFlowBase):
 
     def __init__(self, flow: BleAdvConfigFlow, step_id: str, max_duration: float) -> None:
         super().__init__(flow, step_id, {})
-        self._stop_time: datetime = datetime.now() + timedelta(seconds=max_duration)
+        self._stop_time: datetime | None = None
         self._max_duration: float = max_duration
+        self._setup_stop_time(max_duration)
+
+    def _setup_stop_time(self, max_duration: float | None = None) -> None:
+        if max_duration is not None:
+            self._stop_time = datetime.now() + timedelta(seconds=max_duration)
 
     @abstractmethod
     def _evaluate(self) -> _ActionResult:
         """Evaluate the updated name / placeholders. Called every 0.1s to compute the updated _ActionResult."""
 
-    def _update_action_result(self, result: _ActionResult) -> bool:
-        updated = False
-        if result.name is not None and self._result.name != result.name:
-            self._result.name = result.name
-            updated = True
-        if result.ph is not None and self._result.ph != result.ph:
-            self._result.ph = result.ph
-            updated = True
-        return updated
-
-    async def _process_action(self) -> None:
-        """Process Evaluation every 0.1s. Return if name / placeholders changed."""
-        try:
-            while datetime.now() < self._stop_time:
-                if self._update_action_result(self._evaluate()):
-                    return
-                await asyncio.sleep(0.1)
-        except Exception as err:
-            self._flow.add_diag(f"Exception running Action: {err}")
+    async def _action_task(self) -> None:
+        """Task for Evaluation every 0.1s. Return if name / placeholders changed."""
+        while self._stop_time is None or datetime.now() < self._stop_time:
+            if self._update_action_result(self._evaluate()):
+                return
+            await asyncio.sleep(0.1)
         self._exit = True
 
 
@@ -260,7 +259,7 @@ class BleAdvWaitConfigProgress(BleAdvWaitProgress):
             return _ActionResult(ph={"max_seconds": str(self._max_duration)})
         if not self._agg_mode:
             self._agg_mode = True
-            self._stop_time = datetime.now() + timedelta(seconds=self._wait_agg)
+            self._setup_stop_time(self._wait_agg)
         return _ActionResult(name="agg_config", ph={})
 
 
@@ -374,8 +373,7 @@ class BleAdvConfigFlow(ConfigFlow, domain=DOMAIN):
         self._diags: list[str] = []
         self._return_step_after_diag: str = ""
 
-    def add_diag(self, msg: str, log_level: int = logging.DEBUG) -> None:
-        """Log a message and add it to diagnostics."""
+    def _add_diag(self, msg: str, log_level: int = logging.DEBUG) -> None:
         _LOGGER.log(log_level, msg)
         self._diags.append(f"{datetime.now()} - {msg}")
 
@@ -386,67 +384,60 @@ class BleAdvConfigFlow(ConfigFlow, domain=DOMAIN):
     def _remote_conf_placeholders(self) -> dict[str, str]:
         conf = self._data[CONF_REMOTES][self._remote_index]
         codec_name = codec_from_dyn(conf[CONF_CODEC_ID], conf.get(CONF_PARAMS, []))
-        return {"name": conf[CONF_NAME], "codec": codec_name, "id": f"0x{conf[CONF_FORCED_ID]:X}", "index": str(conf[CONF_INDEX])}
+        return {"codec": codec_name, "id": f"0x{conf[CONF_FORCED_ID]:X}", "index": str(conf[CONF_INDEX])}
 
-    def _get_device(self, name: str, adapter_id: str, config: _CodecConfig, duration: int | None = None) -> BleAdvDevice:
+    def _get_device(self, name: str, adapter_id: str, config: _CodecConfig, duration: int | None = None) -> BleAdvBaseDevice:
         codec: BleAdvCodec = self.coordinator.codecs[config.codec_id]
         duration = duration if duration is not None else codec.duration
-        return BleAdvDevice(
-            self.hass, self.flow_id, name, config.codec_id, [adapter_id], codec.repeat, codec.interval, duration, config, self.coordinator
-        )
+        return BleAdvBaseDevice(self.coordinator, name, config.codec_id, [adapter_id], codec.repeat, codec.interval, duration, config)
 
     async def async_test_light(self) -> None:
-        """Blink Light."""
-        self.add_diag(f"Start blink - {self._confs.selected_adapter()} / {self._confs.selected()}.")
-        tmp_device: BleAdvDevice = self._get_device("cf", self._confs.selected_adapter(), self._confs.selected())
-        light = BleAdvLightCWW(LIGHT_TYPE_CWW, tmp_device, 0, 0.1)
-        light.init_with_default()
-        self.async_update_progress(0.01)
-        await light.async_turn_on()
+        """Blink."""
+        self._add_diag(f"Start blink - {self._confs.selected_adapter()} / {self._confs.selected()}.")
+        tmp_device: BleAdvBaseDevice = self._get_device("cf", self._confs.selected_adapter(), self._confs.selected())
+        on_cmd = BleAdvEntAttr([ATTR_ON], {ATTR_ON: True}, LIGHT_TYPE, 0)
+        off_cmd = BleAdvEntAttr([ATTR_ON], {ATTR_ON: False}, LIGHT_TYPE, 0)
+        self.async_update_progress(0)
+        await tmp_device.advertise(on_cmd)
         await asyncio.sleep(self.WAIT_TEST_LIGHT)
         self.async_update_progress(0.25)
-        await light.async_turn_off()
+        await tmp_device.advertise(off_cmd)
         await asyncio.sleep(self.WAIT_TEST_LIGHT)
         self.async_update_progress(0.50)
-        await light.async_turn_on()
+        await tmp_device.advertise(on_cmd)
         await asyncio.sleep(self.WAIT_TEST_LIGHT)
         self.async_update_progress(0.75)
-        await light.async_turn_off()
+        await tmp_device.advertise(off_cmd)
         await asyncio.sleep(self.WAIT_TEST_LIGHT)
         self.async_update_progress(1)
-        self.add_diag("Stop blink.")
+        self._add_diag("Stop blink.")
 
     async def async_test_fan(self) -> None:
-        """Blink Fan."""
-        fan_feats = self.coordinator.codecs[self._confs.selected().codec_id].get_supported_features(FAN_TYPE, BleAdvCodec.DEF_TRANS_NAME)
-        if not fan_feats or (fan_speed_counts := fan_feats[0].get(ATTR_SPEED_COUNT)) is None:
-            self.add_diag(f"FAN not supported by the codec {self._confs.selected()}, skipping test.")
-            return
-        fan_max_speed_count = max(fan_speed_counts)
-        self.add_diag(f"Start FAN {fan_max_speed_count} - {self._confs.selected_adapter()} / {self._confs.selected()}.")
-        tmp_device: BleAdvDevice = self._get_device("cf", self._confs.selected_adapter(), self._confs.selected())
-        fan = BleAdvFan(tmp_device, 0, fan_max_speed_count, FAN_BASE_FEATURES, [])
-        fan.init_with_default()
-        self.async_update_progress(0.01)
-        await fan.async_set_percentage(100)
+        """Blink."""
+        self._add_diag(f"Start FAN blink - {self._confs.selected_adapter()} / {self._confs.selected()}.")
+        tmp_device: BleAdvBaseDevice = self._get_device("cf", self._confs.selected_adapter(), self._confs.selected())
+        on_cmd = BleAdvEntAttr([ATTR_ON, ATTR_SPEED], {ATTR_ON: True, ATTR_SPEED: 1, ATTR_SPEED_COUNT: 6}, FAN_TYPE, 0)
+        off_cmd = BleAdvEntAttr([ATTR_ON, ATTR_SPEED], {ATTR_ON: False, ATTR_SPEED: 1, ATTR_SPEED_COUNT: 6}, FAN_TYPE, 0)
+        self.async_update_progress(0)
+        await tmp_device.advertise(on_cmd)
         await asyncio.sleep(self.WAIT_TEST_FAN)
         self.async_update_progress(0.50)
-        await fan.async_set_percentage(0)
+        await tmp_device.advertise(off_cmd)
         await asyncio.sleep(self.WAIT_TEST_FAN)
         self.async_update_progress(1)
-        self.add_diag("Stop FAN.")
+        self._add_diag("Stop FAN blink.")
 
     async def async_pair_all(self) -> None:
         """Pair."""
-        self.add_diag(f"Start pair - {self._confs.selected_adapter()} / {self._confs.selected_confs()}.")
+        self._add_diag(f"Start pair - {self._confs.selected_adapter()} / {self._confs.selected_confs()}.")
         pair_cmd = BleAdvEntAttr([ATTR_CMD], {ATTR_CMD: ATTR_CMD_PAIR}, DEVICE_TYPE, 0)
         adapter_id = self._confs.selected_adapter()
         for i, config in enumerate(self._confs.selected_confs()):
-            tmp_device: BleAdvDevice = self._get_device(f"cf{i}", adapter_id, config, 300)
+            tmp_device: BleAdvBaseDevice = self._get_device(f"cf{i}", adapter_id, config, 300)
             await tmp_device.advertise(pair_cmd)
             await asyncio.sleep(0.3)
         await asyncio.sleep(2)
-        self.add_diag("Stop pair.")
+        self._add_diag("Stop pair.")
 
     def _create_api_view(self, response: web.Response) -> str:
         async def api_resp() -> web.Response:
@@ -455,7 +446,7 @@ class BleAdvConfigFlow(ConfigFlow, domain=DOMAIN):
 
         api_view = BleAdvConfigView(self.flow_id, api_resp)
         self.hass.http.register_view(api_view)
-        return f"{get_url(self.hass, prefer_external=True)}{api_view.full_url}"
+        return api_view.full_url
 
     def _create_api_json_view(self, name: str, data: dict[str, Any]) -> str:
         return self._create_api_view(
@@ -468,7 +459,7 @@ class BleAdvConfigFlow(ConfigFlow, domain=DOMAIN):
 
     async def async_step_user(self, _: dict[str, Any] | None = None) -> ConfigFlowResult:
         """Handle the user step to setup a device."""
-        self.add_diag("Config flow 'user' started.")
+        self._add_diag("Config flow 'user' started.")
         self.coordinator: BleAdvCoordinator = await get_coordinator(self.hass)
         if not self.coordinator.has_available_adapters():
             return await self.async_step_no_adapters()
@@ -486,14 +477,13 @@ class BleAdvConfigFlow(ConfigFlow, domain=DOMAIN):
     async def async_step_tools(self, _: dict[str, Any] | None = None) -> ConfigFlowResult:
         """Tooling Step."""
         self._return_step_after_diag = "tools"
-        supp_menus = ["manual", "decode_raw", "inject"] if self.coordinator.maintainer_menus else []
-        return self.async_show_menu(step_id="tools", menu_options=["diag", "listen_raw", *supp_menus])
+        return self.async_show_menu(step_id="tools", menu_options=["diag", "manual", "inject", "listen_raw", "decode_raw"])
 
     async def async_step_diag(self, user_input: dict[str, Any] | None = None) -> ConfigFlowResult:
         """Diagnostic step."""
         if user_input is not None:
             return self.async_external_step_done(next_step_id=self._return_step_after_diag)
-        return self.async_external_step(step_id="diag", url=self._create_api_json_view("ble_adv_diag", await self._diagnostic_dump()))
+        return self.async_external_step(url=self._create_api_json_view("ble_adv_diag", await self._diagnostic_dump()))
 
     async def async_step_inject(self, user_input: dict[str, Any] | None = None) -> ConfigFlowResult:
         """Manual injection step."""
@@ -558,23 +548,18 @@ class BleAdvConfigFlow(ConfigFlow, domain=DOMAIN):
     async def async_step_manual(self, user_input: dict[str, Any] | None = None) -> ConfigFlowResult:
         """Manual input step."""
         if user_input is not None:
-            if CONF_PARAMS in user_input:
-                codec_id = user_input[CONF_CODEC_ID_OLD]
-                params = user_input[CONF_PARAMS]
-            else:
-                codec_id_old = user_input.pop(CONF_CODEC_ID_OLD)
-                (codec_id, params) = DYN_CODEC_PARAM_MAP.get(codec_id_old, (codec_id_old, []))
+            codec_id_old = user_input.pop(CONF_CODEC_ID_OLD)
+            (codec_id, params) = DYN_CODEC_PARAM_MAP.get(codec_id_old, (codec_id_old, []))
             codec = _CodecConfig(codec_id, int(f"0x{user_input[CONF_FORCED_ID]}", 16), int(user_input[CONF_INDEX]), params)
             self._confs = BleAdvConfigHandler({user_input[CONF_ADAPTER_ID]: [codec]})
-            self.add_diag(f"Step Manual - confs: {self._confs}")
+            self._add_diag(f"Step Manual - confs: {self._confs}")
             return await self.async_step_blink()
 
-        self.add_diag("Step Manual")
+        self._add_diag("Step Manual")
         data_schema = vol.Schema(
             {
                 vol.Required(CONF_ADAPTER_ID): vol.In(self.coordinator.get_adapter_ids()),
                 vol.Required(CONF_CODEC_ID_OLD): vol.In(sorted(set(DYN_CODEC_PARAM_MAP.keys()).union(set(self.coordinator.codecs.keys())))),
-                vol.Optional(CONF_PARAMS): selector.ObjectSelector(selector.ObjectSelectorConfig()),
                 vol.Required(CONF_FORCED_ID): selector.TextSelector(selector.TextSelectorConfig(prefix="0x")),
                 vol.Required(CONF_INDEX): selector.NumberSelector(
                     selector.NumberSelectorConfig(step=1, min=0, max=255, mode=selector.NumberSelectorMode.BOX)
@@ -590,10 +575,10 @@ class BleAdvConfigFlow(ConfigFlow, domain=DOMAIN):
             gen_id = randint(0xFF, 0xFFF5)
             codecs = [_CodecConfig(codec_id, gen_id, 1, params) for codec_id, params in PHONE_APPS[user_input[CONF_PHONE_APP]]]
             self._confs = BleAdvConfigHandler({user_input[CONF_ADAPTER_ID]: codecs})
-            self.add_diag(f"Step Pair - confs: {self._confs}")
+            self._add_diag(f"Step Pair - confs: {self._confs}")
             return await self.async_step_wait_pair()
 
-        self.add_diag("Step Pair")
+        self._add_diag("Step Pair")
         data_schema = vol.Schema(
             {
                 vol.Required(CONF_ADAPTER_ID): vol.In(self.coordinator.get_adapter_ids()),
@@ -605,7 +590,7 @@ class BleAdvConfigFlow(ConfigFlow, domain=DOMAIN):
     async def async_step_wait_pair(self, _: dict[str, Any] | None = None) -> ConfigFlowResult:
         """Effective Pair Step."""
         if self._progress is None:
-            self._progress = BleAdvProgressFlow(self, "wait_pair", self.async_pair_all)
+            self._progress = BleAdvPairProgressFlow(self, "wait_pair", {})
         if (flow_res := self._progress.next()) is not None:
             return flow_res
         self._progress = None
@@ -622,8 +607,8 @@ class BleAdvConfigFlow(ConfigFlow, domain=DOMAIN):
         if (flow_res := self._progress.next()) is not None:
             return flow_res
         self._confs = BleAdvConfigHandler(cast("BleAdvWaitConfigProgress", self._progress).configs)
-        self.add_diag(f"Wait Config - Raw advs: {[x.hex().upper() for x in self.coordinator.listened_raw_advs]}")
-        self.add_diag(f"Wait Config - Confs: {self._confs}")
+        self._add_diag(f"Wait Config - Raw advs: {[x.hex().upper() for x in self.coordinator.listened_raw_advs]}")
+        self._add_diag(f"Wait Config - Confs: {self._confs}")
         self._progress = None
         return self.async_show_progress_done(next_step_id="no_config" if self._confs.is_empty() else "choose_adapter")
 
@@ -642,7 +627,7 @@ class BleAdvConfigFlow(ConfigFlow, domain=DOMAIN):
                 self._confs.set_selected_adapter(user_input[CONF_ADAPTER_ID])
                 return await self.async_step_blink()
 
-            self.add_diag("Selecting adapter.")
+            self._add_diag("Selecting adapter.")
             data_schema = vol.Schema({vol.Required(CONF_ADAPTER_ID): vol.In(self._confs.adapters)})
             return self.async_show_form(step_id="choose_adapter", data_schema=data_schema)
 
@@ -655,7 +640,7 @@ class BleAdvConfigFlow(ConfigFlow, domain=DOMAIN):
     async def async_step_test_light(self, _: dict[str, Any] | None = None) -> ConfigFlowResult:
         """Test Light Step."""
         if self._progress is None:
-            self._progress = BleAdvProgressFlow(self, "test_light", self.async_test_light, self._confs.placeholders())
+            self._progress = BleAdvTestLightProgressFlow(self, "test_light", self._confs.placeholders())
         if (flow_res := self._progress.next()) is not None:
             return flow_res
         self._progress = None
@@ -670,7 +655,7 @@ class BleAdvConfigFlow(ConfigFlow, domain=DOMAIN):
     async def async_step_test_fan(self, _: dict[str, Any] | None = None) -> ConfigFlowResult:
         """Test Fan Step."""
         if self._progress is None:
-            self._progress = BleAdvProgressFlow(self, "test_fan", self.async_test_fan, self._confs.placeholders())
+            self._progress = BleAdvTestFanProgressFlow(self, "test_fan", self._confs.placeholders())
         if (flow_res := self._progress.next()) is not None:
             return flow_res
         self._progress = None
@@ -945,7 +930,7 @@ class BleAdvConfigFlow(ConfigFlow, domain=DOMAIN):
 
     async def async_step_reconfigure(self, _: dict[str, Any] | None = None) -> ConfigFlowResult:
         """Reconfigure Step."""
-        self.add_diag("'Reconfigure' flow started")
+        self._add_diag("'Reconfigure' flow started")
         self.coordinator = await get_coordinator(self.hass)
         self._data = {**self._get_reconfigure_entry().data}
         return await self.async_step_configure()

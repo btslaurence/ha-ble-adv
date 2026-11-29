@@ -15,7 +15,7 @@ def adv_msg(interval: int, data: bytes) -> list[tuple[str, int, bytes]]:
     return [
         ("op_call", 0x0A, b"\x00"),  # DISABLE ADV
         ("op_call", 0x06, inter + inter + b"\x00\x00\x00\x00\x00\x00\x00\x00\x00\x07\x00"),  # SET ADV PARAM
-        ("op_call", 0x08, len(data).to_bytes(1) + data + bytes([0] * (31 - len(data)))),  # SET ADV DATA
+        ("op_call", 0x08, b"\x1f" + data + bytes([0] * (31 - len(data)))),  # SET ADV DATA
         ("op_call", 0x0A, b"\x01"),  # ENABLE ADV
         ("op_call", 0x0A, b"\x00"),  # DISABLE ADV
         ("op_call", 0x08, b"\x1f\x1d\xff\xff\xff" + bytes([0] * 27)),  # RESET ADV DATA
@@ -27,7 +27,7 @@ def adv_ext_msg(interval: int, data: bytes) -> list[tuple[str, int, bytes]]:
     return [
         ("op_call", 0x39, b"\x00\x01\x01\x00\x00\x00"),  # DISABLE ADV EXT
         ("op_call", 0x36, b"\x01\x13\x00" + inter + b"\x00" + inter + b"\x00\x07\x00\x00\x00\x00\x00\x00\x00\x00\x00\x7f\x01\x00\x01\x00\x00"),
-        ("op_call", 0x37, b"\x01\x03\x01" + len(data).to_bytes(1) + data),  # SET ADV DATA EXT
+        ("op_call", 0x37, b"\x01\x03\x01" + b"\x1f" + data + bytes([0] * (31 - len(data)))),  # SET ADV DATA EXT
         ("op_call", 0x39, b"\x01\x01\x01\x00\x00\x00"),  # ENABLE ADV EXT
         ("op_call", 0x39, b"\x00\x01\x01\x00\x00\x00"),  # DISABLE ADV EXT
         ("op_call", 0x37, b"\x01\x03\x01\x1f\x1d\xff\xff\xff" + bytes([0] * 27)),  # RESET ADV DATA  EXT
@@ -36,7 +36,7 @@ def adv_ext_msg(interval: int, data: bytes) -> list[tuple[str, int, bytes]]:
 
 def adv_mgmt_msg(data: bytes) -> list[mock._Call]:
     return [
-        mock.call(0, 0x3E, b"\x01\x00\x00\x00\x00\x00\x00\x00\x00" + len(data).to_bytes(1) + b"\x00" + data),
+        mock.call(0, 0x3E, b"\x01\x00\x00\x00\x00\x00\x00\x00\x00" + b"\x1f\x00" + data + bytes([0] * (31 - len(data)))),
         mock.call(0, 0x3F, b"\x01"),
     ]
 
@@ -114,28 +114,6 @@ async def test_adapter(mock_socket: _AsyncSocketMock) -> None:
     await hci_adapter.async_final()
     with pytest.raises(AdapterError):
         await hci_adapter._advertise(BleAdvAdapterAdvItem(20, 3, b"", 2))
-
-
-async def test_adapter_race(mock_socket: _AsyncSocketMock) -> None:
-    """Test race condition when final is called while advertising."""
-    # setup an asyncio event loop with custom exception handler to catch errors in background tasks
-    loop = asyncio.get_running_loop()
-    errors = []
-
-    def _exception_handler(_: asyncio.AbstractEventLoop, context: dict[str, object]) -> None:
-        errors.append(context["exception"])
-
-    loop.set_exception_handler(_exception_handler)
-
-    # Run the test
-    adapter = BluetoothHCIAdapter("hci0", 0, "mac", mock.AsyncMock(), mock.AsyncMock(), mock.AsyncMock())
-    adapter._async_socket = mock_socket
-    await adapter.async_init()
-    await adapter.enqueue("q1", BleAdvQueueItem(21, 1, 100, 60, [b"msg01"], 2))
-    await asyncio.sleep(0.1)  # ensure the item is advertised once and lock created
-    await adapter.async_final()
-    await asyncio.sleep(0.1)  # wait for lock to expire after async_final called
-    assert not errors
 
 
 INIT_CALLS_EXT_ADV = [
@@ -254,6 +232,5 @@ async def test_btmanager_hci_error(bt_manager: BleAdvBtHciManager) -> None:
 
 async def test_ignored_hci() -> None:
     bt_manager = BleAdvBtHciManager(mock.AsyncMock(), mock.AsyncMock(), ["hci"])
-    assert bt_manager.disabled
-    bt_manager = BleAdvBtHciManager(mock.AsyncMock(), mock.AsyncMock(), ["hci/"])
-    assert bt_manager.disabled
+    await bt_manager.async_init()
+    assert bt_manager._disabled

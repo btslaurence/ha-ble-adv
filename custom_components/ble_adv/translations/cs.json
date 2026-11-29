@@ -254,7 +254,7 @@
       },
       "config_remote": {
         "title": "Konfigurovat propojený ovladač",
-        "description": "Připojený ovladač:\n\n    Název: {name}\n\n    Kodek: {codec}\n    ID: {id}\n    Index: {index}",
+        "description": "Připojený ovladač:\n\n    Kodek: {codec}\n    ID: {id}\n    Index: {index}",
         "menu_options": {
           "config_remote_delete": "Odstranit připojený ovladač",
           "config_remote_update": "Upravit možnosti ovladače",
@@ -268,7 +268,6 @@
         "title": "Nastavení možností připojeného ovladače",
         "description": "Připojený ovladač:\n\n    Kodek: {codec}\n    ID: {id}\n    Index: {index}",
         "data": {
-          "name": "Název",
           "paired": "Ovládá zařízení",
           "tr_set": "Sada překladu"
         }
@@ -363,8 +362,7 @@
         "fl": "Blikání",
         "no_nm": "Bez nočního režimu",
         "nm_as_effect": "Noční režim jako efekt",
-        "nm_as_second_light": "Noční režim jako druhé světlo",
-        "br_after_ct": "Znovu odeslat jas po teplotě barvy"
+        "nm_as_second_light": "Noční režim jako druhé světlo"
       }
     }
   },
@@ -483,15 +481,6 @@
           "description": "Minimální čas, po kterém lze znovu odeslat reklamu přes stejný adaptér/zařízení (v ms)."
         }
       }
-    }
-  },
-  "device_automation": {
-    "trigger_type": {
-      "any_entity_state": "Stav jedné entity se změnil",
-      "enc_cmd": "Příkaz přijat"
-    },
-    "action_type": {
-      "enc_cmd": "Odeslat příkaz"
     }
   }
 }

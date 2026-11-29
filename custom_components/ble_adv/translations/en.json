@@ -254,7 +254,7 @@
       },
       "config_remote": {
         "title": "Configure Linked Controller",
-        "description": "Linked Controller:\n\n    Name: {name}\n\n    Codec: {codec}\n    Id: {id}\n    Index: {index}",
+        "description": "Linked Controller:\n\n    Codec: {codec}\n    Id: {id}\n    Index: {index}",
         "menu_options": {
           "config_remote_delete": "Delete the linked controller",
           "config_remote_update": "Modify the linked controller Options",
@@ -268,7 +268,6 @@
         "title": "Configure Linked Controller Options",
         "description": "Linked Controller:\n\n    Codec: {codec}\n    Id: {id}\n    Index: {index}",
         "data": {
-          "name": "Name",
           "paired": "Controlling the Device",
           "tr_set": "Translator Set"
         }
@@ -363,8 +362,7 @@
         "fl": "Flickering",
         "no_nm": "No Night Mode",
         "nm_as_effect": "Night Mode as Effect",
-        "nm_as_second_light": "Night Mode as Second Light",
-        "br_after_ct": "Re-send Brightness after Color Temperature"
+        "nm_as_second_light": "Night Mode as Second Light"
       }
     }
   },
@@ -483,15 +481,6 @@
           "description": "The minimum duration before which another advertisement can be sent with the same Adapter/Device, in ms."
         }
       }
-    }
-  },
-  "device_automation": {
-    "trigger_type": {
-      "any_entity_state": "State of one entity changed",
-      "enc_cmd": "Command received"
-    },
-    "action_type": {
-      "enc_cmd": "Send Command"
     }
   }
 }

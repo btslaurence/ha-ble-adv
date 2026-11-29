@@ -3,10 +3,7 @@
 from typing import Any
 
 from .agarce import CODECS as AGARCE_CODECS
-from .dudugu import CODECS as DUDUGU_CODECS
-from .ewelink import CODECS as EWELINK_CODECS
 from .fanlamp import FLCODECS, LSCODECS
-from .hxlight import CODECS as HXLIGHT_CODECS
 from .le import CODECS as LE_CODECS
 from .mantra import CODECS as MANTRA_CODECS
 from .models import BleAdvCodec
@@ -30,7 +27,6 @@ _PHONE_APPS_BASE = {
     "RuiXin": ["ruixin_v0"],
     "RW.LIGHT": ["rwlight_mix"],
     "Smart Elfin": ["fanlamp_pro_v3/se", "smartelfin_v0"],
-    "HxLight": ["hxlight_v0"],
 }
 
 
@@ -48,9 +44,6 @@ def get_codec_list() -> list[BleAdvCodec]:
         *RUIXIN_CODECS,
         *RW_CODECS,
         *SMARTELFIN_CODECS,
-        *DUDUGU_CODECS,
-        *EWELINK_CODECS,
-        *HXLIGHT_CODECS,
     ]
 
 

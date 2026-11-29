@@ -21,7 +21,6 @@ from .codecs import codec_from_dyn_base
 from .codecs.models import BleAdvAdvertisement, BleAdvCodec, BleAdvConfig, BleAdvEncCmd, BleAdvEntAttr
 from .const import CONF_ADAPTER_ID, CONF_DEVICE_QUEUE, CONF_DURATION, CONF_INTERVAL, CONF_RAW, CONF_REPEAT, DOMAIN
 from .esp_adapters import BleAdvEspBtManager
-from .shelly_adapters import BleAdvShellyBtManager
 
 _LOGGER = logging.getLogger(__name__)
 
@@ -126,19 +125,6 @@ class BleAdvRecvItem:
     enc_cmd: BleAdvEncCmd
 
 
-class _BleAdvHaBtHciManager(BleAdvBtHciManager):
-    async def async_init(self) -> None:
-        """Async Init."""
-        if not self.supported_by_host:
-            self._add_diag(f"Host BT Stack cannot be used as OS {sys.platform} does not support it", logging.INFO)
-            return
-        try:
-            await super().async_init()
-        except BaseException:
-            self._add_diag("Host BT Stack cannot be used", logging.INFO)
-            _LOGGER.exception("Host BT Stack cannot be used")
-
-
 class BleAdvCoordinator:
     """Class to manage fetching any BLE ADV data."""
 
@@ -151,7 +137,6 @@ class BleAdvCoordinator:
         ign_cids: list[int],
         ign_macs: list[str],
         keep_recv: int,
-        maintainer_menus: bool,
     ) -> None:
         """Init."""
         self.hass: HomeAssistant = hass
@@ -160,7 +145,6 @@ class BleAdvCoordinator:
         self.ign_macs: set[str] = set(ign_macs)
         self.ign_duration: int = ign_duration
         self.ign_adapters = ign_adapters
-        self.maintainer_menus = maintainer_menus
 
         self._raw_last_advs: dict[bytes, datetime] = {}
         self._dec_last_advs: dict[bytes, BleAdvRecvItem] = {}
@@ -169,11 +153,10 @@ class BleAdvCoordinator:
         self._in_use_codecs: set[str] = set()
         self._adapter_macs: set[str] = set()
 
-        self.bt_managers = [
-            _BleAdvHaBtHciManager(self.handle_raw_adv, self.on_adapter_change, ign_adapters),
-            BleAdvEspBtManager(self.hass, self.handle_raw_adv, self.on_adapter_change, ign_adapters, ign_duration, ign_cids, ign_macs),
-            BleAdvShellyBtManager(self.hass, self.handle_raw_adv, self.on_adapter_change, ign_adapters),
-        ]
+        self._hci_bt_manager: BleAdvBtHciManager = BleAdvBtHciManager(self.handle_raw_adv, self.on_adapter_change, ign_adapters)
+        self._esp_bt_manager: BleAdvEspBtManager = BleAdvEspBtManager(
+            self.hass, self.handle_raw_adv, self.on_adapter_change, ign_duration, ign_cids, ign_macs
+        )
 
         self._stop_listening_time: datetime | None = None
         self.listened_raw_advs: list[bytes] = []
@@ -188,23 +171,30 @@ class BleAdvCoordinator:
 
     async def async_init(self) -> None:
         """Async Init."""
-        for bt_manager in [bt_man for bt_man in self.bt_managers if not bt_man.disabled]:
-            await bt_manager.async_init()
+        await self._esp_bt_manager.async_init()
         self.hass.bus.async_listen_once(EVENT_HOMEASSISTANT_STOP, self.on_stop_event)
+        if not self._hci_bt_manager.supported_by_host:
+            self._add_diag(f"Host BT Stack cannot be used as OS {sys.platform} does not support it", logging.INFO)
+            return
+        try:
+            await self._hci_bt_manager.async_init()
+        except BaseException:
+            self._add_diag("Host BT Stack cannot be used", logging.INFO)
+            _LOGGER.exception("Host BT Stack cannot be used")
 
     async def async_final(self) -> None:
         """Async Final: Clean-up."""
         self._add_diag("Cleaning BT Connections.", logging.INFO)
-        for bt_manager in [bt_man for bt_man in self.bt_managers if not bt_man.disabled]:
-            await bt_manager.async_final()
+        await self._hci_bt_manager.async_final()
+        await self._esp_bt_manager.async_final()
 
     def get_adapter_ids(self) -> list[str]:
         """List bt adapters."""
-        return [adapter_id for bt_manager in self.bt_managers for adapter_id in bt_manager.adapters]
+        return list(self._hci_bt_manager.adapters.keys()) + list(self._esp_bt_manager.adapters.keys())
 
     def has_available_adapters(self) -> bool:
         """Check if the coordinator has available adapters."""
-        return any(len(bt_manager.adapters) > 0 for bt_manager in self.bt_managers)
+        return len(self._hci_bt_manager.adapters) > 0 or len(self._esp_bt_manager.adapters) > 0
 
     async def on_adapter_change(self, adapter_id: str, _: bool) -> None:
         """Update device availability and adapter macs on Adapter added / removed."""
@@ -212,8 +202,8 @@ class BleAdvCoordinator:
             if adapter_id in device.adapter_ids:
                 device.update_availability()
         self._adapter_macs.clear()
-        for bt_manager in self.bt_managers:
-            self._adapter_macs.update(x.mac for x in bt_manager.adapters.values())
+        self._adapter_macs.update(x.mac for x in self._hci_bt_manager.adapters.values())
+        self._adapter_macs.update(x.mac for x in self._esp_bt_manager.adapters.values())
 
     async def on_stop_event(self, _: Event) -> None:
         """Act on stop event."""
@@ -251,11 +241,12 @@ class BleAdvCoordinator:
 
     async def advertise(self, adapter_id: str | None, queue_id: str, qi: BleAdvQueueItem) -> None:
         """Advertise."""
-        for bt_manager in self.bt_managers:
-            if adapter_id in bt_manager.adapters:
-                await bt_manager.adapters[adapter_id].enqueue(queue_id, qi)
-                return
-        self._add_diag(f"Cannot process advertising: adapter '{adapter_id}' is not available.", logging.ERROR)
+        if adapter_id in self._hci_bt_manager.adapters:
+            await self._hci_bt_manager.adapters[adapter_id].enqueue(queue_id, qi)
+        elif adapter_id in self._esp_bt_manager.adapters:
+            await self._esp_bt_manager.adapters[adapter_id].enqueue(queue_id, qi)
+        else:
+            self._add_diag(f"Cannot process advertising: adapter '{adapter_id}' is not available.", logging.ERROR)
 
     async def inject_raw(self, dt: dict[str, Any]) -> dict[str, str]:
         """Injects a raw advertisement."""
@@ -374,13 +365,12 @@ class BleAdvCoordinator:
     def diagnostic_dump(self) -> dict[str, Any]:
         """Dump diagnostc dict."""
         return {
-            "bt_managers": {bt_manager.name: bt_manager.diagnostic_dump() for bt_manager in self.bt_managers},
+            "hci": self._hci_bt_manager.diagnostic_dump(),
+            "esp": self._esp_bt_manager.diagnostic_dump(),
             "ign_adapters": self.ign_adapters,
             "ign_duration": self.ign_duration,
             "ign_cids": list(self.ign_cids),
             "ign_macs": list(self.ign_macs),
-            "keep_recv": self._diags.maxlen,
-            "maintainer_menus": self.maintainer_menus,
             "adapter_macs": list(self._adapter_macs),
             "last_unk_raw": {x.hex().upper(): y for x, y in self._raw_last_advs.items()},
             "last_dec_raw": {x.hex().upper(): y for x, y in self._dec_last_advs.items()},

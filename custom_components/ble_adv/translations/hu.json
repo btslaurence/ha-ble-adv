@@ -254,7 +254,7 @@
       },
       "config_remote": {
         "title": "Kapcsolt vezérlő konfigurálása",
-        "description": "Kapcsolt vezérlő:\n\n    Név: {name}\n\n    Kodek: {codec}\n    Azonosító: {id}\n    Index: {index}",
+        "description": "Kapcsolt vezérlő:\n\n    Kodek: {codec}\n    Azonosító: {id}\n    Index: {index}",
         "menu_options": {
           "config_remote_delete": "Kapcsolt vezérlő törlése",
           "config_remote_update": "Kapcsolt vezérlő beállításainak módosítása",
@@ -268,7 +268,6 @@
         "title": "Kapcsolt vezérlő beállításainak konfigurálása",
         "description": "Kapcsolt vezérlő:\n\n    Kodek: {codec}\n    Azonosító: {id}\n    Index: {index}",
         "data": {
-          "name": "Név",
           "paired": "Eszköz vezérlése",
           "tr_set": "Fordítókészlet"
         }
@@ -363,8 +362,7 @@
         "fl": "Villogás",
         "no_nm": "Nincs éjszakai mód",
         "nm_as_effect": "Éjszakai mód effektként",
-        "nm_as_second_light": "Éjszakai mód második fényként",
-        "br_after_ct": "Fényerő újraküldése a színhőmérséklet után"
+        "nm_as_second_light": "Éjszakai mód második fényként"
       }
     }
   },
@@ -483,15 +481,6 @@
           "description": "A minimális időtartam, amely előtt újabb hirdetés küldhető ugyanazzal az adapterrel/eszközzel, milliszekundumban."
         }
       }
-    }
-  },
-  "device_automation": {
-    "trigger_type": {
-      "any_entity_state": "Egy entitás állapota megváltozott",
-      "enc_cmd": "Parancs érkezett"
-    },
-    "action_type": {
-      "enc_cmd": "Parancs küldése"
     }
   }
 }

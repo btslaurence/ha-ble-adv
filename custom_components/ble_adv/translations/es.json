@@ -81,7 +81,7 @@
           "name": "Nombre del dispositivo",
           "codec_id": "Códec",
           "adapter_id": "Adaptador BLE ADV",
-          "forced_id": "ID forzado",
+          "forced_id": "ID forzada",
           "index": "Índice"
         }
       },
@@ -254,7 +254,7 @@
       },
       "config_remote": {
         "title": "Configurar controlador vinculado",
-        "description": "Controlador vinculado:\n\n    Nombre: {name}\n\n    Códec: {codec}\n    ID: {id}\n    Índice: {index}",
+        "description": "Controlador vinculado:\n\n    Códec: {codec}\n    ID: {id}\n    Índice: {index}",
         "menu_options": {
           "config_remote_delete": "Eliminar el controlador vinculado",
           "config_remote_update": "Modificar las opciones del controlador vinculado",
@@ -265,10 +265,9 @@
         "title": "Configurar nuevo controlador vinculado"
       },
       "config_remote_update": {
-        "title": "Opciones del controlador vinculado",
+        "title": "Configure options del controlador vinculado",
         "description": "Controlador vinculado:\n\n    Códec: {codec}\n    ID: {id}\n    Índice: {index}",
         "data": {
-          "name": "Nombre",
           "paired": "Controlando el dispositivo",
           "tr_set": "Conjunto de traductores"
         }
@@ -353,7 +352,7 @@
     "presets": {
       "options": {
         "breeze": "Modo Brisa",
-        "sleep": "Modo Sueño"
+        "sleep": "Modo dormir"
       }
     },
     "tr_set": {
@@ -363,8 +362,7 @@
         "fl": "Parpadeante",
         "no_nm": "Sin modo noche",
         "nm_as_effect": "Modo noche como efecto",
-        "nm_as_second_light": "Modo noche como segunda luz",
-        "br_after_ct": "Reenviar el brillo después de la temperatura de color"
+        "nm_as_second_light": "Modo noche como segunda luz"
       }
     }
   },
@@ -386,7 +384,7 @@
           "preset_mode": {
             "state": {
               "breeze": "Modo Brisa",
-              "sleep": "Modo Sueño"
+              "sleep": "Modo dormir"
             }
           }
         }
@@ -397,7 +395,7 @@
           "preset_mode": {
             "state": {
               "breeze": "Modo Brisa",
-              "sleep": "Modo Sueño"
+              "sleep": "Modo dormir"
             }
           }
         }
@@ -408,7 +406,7 @@
           "preset_mode": {
             "state": {
               "breeze": "Modo Brisa",
-              "sleep": "Modo Sueño"
+              "sleep": "Modo dormir"
             }
           }
         }
@@ -483,15 +481,6 @@
           "description": "La duración mínima antes de poder enviar otra emisión con el mismo Adaptador/Dispositivo, en ms."
         }
       }
-    }
-  },
-  "device_automation": {
-    "trigger_type": {
-      "any_entity_state": "El estado de una entidad ha cambiado",
-      "enc_cmd": "Comando recibido"
-    },
-    "action_type": {
-      "enc_cmd": "Enviar comando"
     }
   }
 }

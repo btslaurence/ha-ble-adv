@@ -11,7 +11,9 @@ from ble_adv.config_flow import (
     BleAdvConfigFlow,
     BleAdvConfigHandler,
     BleAdvConfigView,
-    BleAdvProgressFlow,
+    BleAdvPairProgressFlow,
+    BleAdvTestFanProgressFlow,
+    BleAdvTestLightProgressFlow,
     BleAdvWaitConfigProgress,
     BleAdvWaitRawAdvProgress,
     _CodecConfig,
@@ -44,31 +46,37 @@ async def test_api_view() -> None:
     assert await av.get(None, "flow") == av.NOT_FOUND_RESP  # type: ignore[none]
 
 
-async def test_flow_progress(hass: HomeAssistant) -> None:
-    """Test BleAdvProgressFlow."""
+async def test_light_progress(hass: HomeAssistant) -> None:
+    """Test BleAdvTestLightProgressFlow."""
     flow = BleAdvConfigFlow()
-    action_mock = mock.AsyncMock()
+    flow.async_test_light = mock.AsyncMock()
     flow.hass = hass
-    mtp = BleAdvProgressFlow(flow, "step", action_mock)
-    assert mtp.next() is not None
-    assert len(flow._diags) == 0  # noqa: SLF001
-    action_mock.assert_called_once()
-    action_mock.reset_mock()
-    # The second call to next is only triggering a sleep of 0.1s
-    assert mtp.next() is not None
-    await asyncio.sleep(0.2)
+    mtp = BleAdvTestLightProgressFlow(flow, "step", {})
+    mtp.next()
+    flow.async_test_light.assert_called_once()
     assert mtp.next() is None
 
-    async def exception_action() -> None:
-        raise Exception("test")  # noqa: TRY002
 
-    exc = BleAdvProgressFlow(flow, "step", exception_action)
-    assert exc.next() is not None
-    assert len(flow._diags) == 1  # noqa: SLF001
-    # The second call to next is only triggering a sleep of 0.1s
-    assert exc.next() is not None
-    await asyncio.sleep(0.2)
-    assert exc.next() is None
+async def test_fan_progress(hass: HomeAssistant) -> None:
+    """Test BleAdvTestFanProgressFlow."""
+    flow = BleAdvConfigFlow()
+    flow.async_test_fan = mock.AsyncMock()
+    flow.hass = hass
+    mtp = BleAdvTestFanProgressFlow(flow, "step", {})
+    mtp.next()
+    flow.async_test_fan.assert_called_once()
+    assert mtp.next() is None
+
+
+async def test_pair_progress(hass: HomeAssistant) -> None:
+    """Test BleAdvPairProgressFlow."""
+    flow = BleAdvConfigFlow()
+    flow.async_pair_all = mock.AsyncMock()
+    flow.hass = hass
+    mtp = BleAdvPairProgressFlow(flow, "step", {})
+    mtp.next()
+    flow.async_pair_all.assert_called_once()
+    assert mtp.next() is None
 
 
 async def test_wait_config_progress(hass: HomeAssistant) -> None:
@@ -169,31 +177,3 @@ async def test_config_flow(hass: HomeAssistant, coord: BleAdvCoordinator) -> Non
     await flow.async_step_pair({CONF_PHONE_APP: "Fan Lamp Pro", CONF_ADAPTER_ID: "test"})
     await flow.async_test_light()
     await flow.async_test_fan()
-
-
-async def test_light_blink(hass: HomeAssistant, coord: BleAdvCoordinator) -> None:
-    """Test light blink."""
-    flow = BleAdvConfigFlow()
-    flow.flow_id = "test_id"
-    flow.hass = hass
-    flow.coordinator = coord
-    flow.WAIT_TEST_LIGHT = 0.1
-    await flow.async_step_user()
-    await flow.async_step_pair({CONF_PHONE_APP: "Smart Light", CONF_ADAPTER_ID: "adapter_id"})
-    coord.advertise = mock.AsyncMock()
-    await flow.async_test_light()
-    coord.advertise.assert_has_awaits([mock.call("adapter_id", flow.flow_id, mock.ANY)] * 4)
-
-
-async def test_fan_blink(hass: HomeAssistant, coord: BleAdvCoordinator) -> None:
-    """Test fan blink."""
-    flow = BleAdvConfigFlow()
-    flow.flow_id = "test_id"
-    flow.hass = hass
-    flow.coordinator = coord
-    flow.WAIT_TEST_FAN = 0.1
-    await flow.async_step_user()
-    await flow.async_step_pair({CONF_PHONE_APP: "Smart Light", CONF_ADAPTER_ID: "adapter_id"})
-    coord.advertise = mock.AsyncMock()
-    await flow.async_test_fan()
-    coord.advertise.assert_has_awaits([mock.call("adapter_id", flow.flow_id, mock.ANY)] * 2)

@@ -254,7 +254,7 @@
       },
       "config_remote": {
         "title": "Configurer la télécommande liée",
-        "description": "Télécommande associée:\n\n    Nom: {name}\n\n    Codec: {codec}\n    Id: {id}\n    Index: {index}",
+        "description": "Télécommande associée:\n\n    Codec: {codec}\n    Id: {id}\n    Index: {index}",
         "menu_options": {
           "config_remote_delete": "Dissocier la Télécommande",
           "config_remote_update": "Modifier les Options",
@@ -268,7 +268,6 @@
         "title": "Configuration des Options de Télécommande",
         "description": "Télécommande associée:\n\n    Codec: {codec}\n    Id: {id}\n    Index: {index}",
         "data": {
-          "name": "Nom",
           "paired": "Contrôle l'appareil",
           "tr_set": "Jeu de traducteurs"
         }
@@ -363,8 +362,7 @@
         "fl": "Clignotement",
         "no_nm": "Pas de mode Nuit",
         "nm_as_effect": "Mode Nuit comme Effet",
-        "nm_as_second_light": "Mode Nuit comme seconde lampe",
-        "br_after_ct": "Renvoyer la luminosité après la température de couleur"
+        "nm_as_second_light": "Mode Nuit comme seconde lampe"
       }
     }
   },
@@ -483,15 +481,6 @@
           "description": "Le délai minimum à attendre après l'injection avant de pouvoir renvoyer un nouveau message dans la même file, en ms."
         }
       }
-    }
-  },
-  "device_automation": {
-    "trigger_type": {
-      "any_entity_state": "L'état d'une entité a changé",
-      "enc_cmd": "Commande reçue"
-    },
-    "action_type": {
-      "enc_cmd": "Envoyer une commande"
     }
   }
 }
